@@ -199,6 +199,20 @@ function scopeSubset(bodyScope, storedScope) {
   return requested.join(' ')
 }
 
+// Entra resource scope (`https://<resource>/.default`) → token audience
+// (`https://<resource>`). Only when every requested scope is a .default for
+// the same resource; legacy/custom scopes keep aud=client_id.
+function resourceAudienceFromScopes(scopes) {
+  if (!scopes?.length) return null
+  const resources = scopes.map((s) => {
+    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/\s]+\/)\.default$/i.exec(s)
+    return m ? m[1].replace(/\/$/, '') : null
+  })
+  if (resources.some((r) => !r)) return null
+  const unique = new Set(resources)
+  return unique.size === 1 ? [...unique][0] : null
+}
+
 function oauthPassthrough(query) {
   return {
     client_id: query.client_id || '',
@@ -482,6 +496,7 @@ export async function handleToken(c, tenantRaw) {
       scope: requested.join(' '),
       iss: `${origin}/${tenant}`,
       tid: effectiveTid(env, tenant),
+      audience: resourceAudienceFromScopes(requested) || undefined,
     })
     return c.json({
       token_type: 'Bearer',

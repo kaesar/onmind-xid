@@ -8,11 +8,14 @@
 #   Hashed with salt on load; never logged. Unlike userbase.txt, the plain
 #   secret is never uploaded anywhere (bootstrap uploads hashes only).
 # - scopes: comma/space separated. Minimum for the file API: files.read
+#   Resource URI scopes for Entra/Azure SDK callers are also accepted
+#   (explicit grant required), e.g. https://vault.azure.net/.default
 #
 # Comments (#) and blank lines are ignored.
 #
 # Examples:
 # svc-billing:REPLACE_WITH_SECRET:files.read
 # svc-etl:REPLACE_WITH_SECRET:files.read
+# svc-xps:REPLACE_WITH_SECRET:https://vault.azure.net/.default
 
 svc-demo:dev-secret-change-me:files.read

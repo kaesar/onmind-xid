@@ -444,6 +444,13 @@ curl -s -X POST http://localhost:8787/oauth2/token \
   holding it (user allowlist path unchanged). `userinfo` rejects them (no user identity).
 - Requested `scope` must be a subset of the client's grant (`invalid_scope` otherwise).
   Omitting `scope` grants the full set. Logout revokes via `jti` denylist, same as users.
+- Scopes may also be resource URIs for Entra-compatible callers (Azure SDKs), e.g.
+  `https://vault.azure.net/.default` or `https://appconfig.azure.com/.default`. They must
+  be granted explicitly in `xclients.txt` (or `XID_CLIENTS`); the `:` in `https://` is
+  preserved by the `id:secret:scopes` parser. When every requested scope is `.default`
+  for one resource, the Entra `client_credentials` token uses that resource as `aud`;
+  legacy/custom scopes (and Cognito tokens) keep `aud = client_id`.
+  Example row: `svc-xps:REPLACE_WITH_SECRET:https://vault.azure.net/.default`
 - Brute-force guard: rate limit per `client_id` + IP on both token endpoints.
 
 ## Files (local dev)

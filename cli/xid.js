@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import * as p from '@clack/prompts'
 import { hashPassword } from '../src/service/passwords.js'
+import { isValidScope } from '../src/service/clients.js'
 import { defaultRole, ROLES } from '../src/service/roles.js'
 import { formatUserLine, parseUserLine, setRole } from '../src/service/users.js'
 
@@ -33,7 +34,6 @@ const INTERACTIVE = !!process.stdin.isTTY
 
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim())
 const isClientId = (v) => /^[A-Za-z0-9._-]{1,64}$/.test(String(v || '').trim())
-const isScope = (v) => /^[A-Za-z0-9._:-]{1,64}$/.test(String(v || '').trim())
 
 function parseArgv(argv) {
   const out = { _: [], flags: {} }
@@ -247,7 +247,7 @@ async function clientCmd(action, args, flags) {
       const raw = await askMissing(undefined, { message: 'Scopes (comma/space):', defaultValue: 'files.read' })
       scopes = splitScopes(raw)
     }
-    if (!scopes.length || !scopes.every(isScope)) fail('Invalid scopes.')
+    if (!scopes.length || !scopes.every(isValidScope)) fail('Invalid scopes.')
     let secret = flags.secret
     if (secret === undefined && (flags.gen || !INTERACTIVE)) {
       secret = randomBytes(32).toString('base64url')
@@ -293,7 +293,7 @@ async function clientCmd(action, args, flags) {
       })
       scopes = splitScopes(raw)
     }
-    if (!scopes.length || !scopes.every(isScope)) fail('Invalid scopes.')
+    if (!scopes.length || !scopes.every(isValidScope)) fail('Invalid scopes.')
     const secret = lines[idx].trim().split(':')[1]
     lines[idx] = `${id}:${secret}:${scopes.join(',')}`
     writeLines(file, lines)

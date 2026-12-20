@@ -19,6 +19,13 @@ const env = {
 process.env.XID_SMTP_DISABLED = '1'  // mail.js reads process.env (deterministic), even if OnMind-XIN is running
 const ORIGIN = 'http://localhost:8787'
 const BASIC = (id, secret) => 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64')
+function jwtPayload(token) {
+  try {
+    return JSON.parse(Buffer.from(String(token || '').split('.')[1] || '', 'base64url').toString())
+  } catch {
+    return null
+  }
+}
 
 let pass = 0
 let fail = 0
@@ -58,6 +65,19 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xid-smoke-'))
 fs.mkdirSync(path.join(tmpRoot, 'docs'), { recursive: true })
 fs.writeFileSync(path.join(tmpRoot, 'docs', 'secret.md'), '# Secreto\n')
 env.XID_FILES_ROOT = tmpRoot
+
+// Entra resource scopes fixture (separate clients file; colon in https:// preserved).
+const azClientsFile = path.join(tmpRoot, 'xclients.txt')
+fs.writeFileSync(
+  azClientsFile,
+  [
+    '# azure scopes fixture',
+    'svc-azure:azure-secret:https://vault.azure.net/.default',
+    'svc-mixed:azure-secret:files.read,https://vault.azure.net/.default',
+    'svc-two:azure-secret:https://vault.azure.net/.default,https://appconfig.azure.com/.default',
+  ].join('\n') + '\n'
+)
+const azEnv = { ...env, XID_CLIENTS_TXT: azClientsFile }
 
 try {
   // ---- base smoke ----
@@ -335,6 +355,94 @@ try {
     form: { grant_type: 'client_credentials', client_id: 'svc-noscope', client_secret: 'dev-secret-change-me', scope: 'files.read' },
   })
   check('entra scope exceeds 400', r.status === 400 && r.json?.error === 'invalid_scope', r.text.slice(0, 80))
+  check('entra CC legacy aud=client_id', jwtPayload(m2m)?.aud === 'svc-demo', JSON.stringify(jwtPayload(m2m)))
+  check('cognito CC legacy aud=client_id', jwtPayload(m2mCog)?.aud === 'svc-demo', JSON.stringify(jwtPayload(m2mCog)))
+
+  // ---- Entra resource scopes (.default) → aud=resource, legacy untouched ----
+  r = await call('POST', '/xid/oauth2/v2.0/token', {
+    form: {
+      grant_type: 'client_credentials',
+      client_id: 'svc-azure',
+      client_secret: 'azure-secret',
+      scope: 'https://vault.azure.net/.default',
+    },
+    overrideEnv: azEnv,
+  })
+  const azToken = r.json?.access_token
+  const azPayload = jwtPayload(azToken)
+  check('entra CC resource scope 200', r.status === 200 && !!azToken, r.text.slice(0, 120))
+  check(
+    'entra CC resource aud',
+    azPayload?.aud === 'https://vault.azure.net' &&
+      azPayload?.scope === 'https://vault.azure.net/.default' &&
+      azPayload?.sub === 'svc-azure' &&
+      azPayload?.client_id === 'svc-azure',
+    JSON.stringify(azPayload)
+  )
+  r = await call('POST', '/xid/oauth2/v2.0/token', {
+    form: { grant_type: 'client_credentials', client_id: 'svc-azure', client_secret: 'azure-secret' },
+    overrideEnv: azEnv,
+  })
+  check(
+    'entra CC default grants resource scope',
+    r.status === 200 &&
+      jwtPayload(r.json?.access_token)?.aud === 'https://vault.azure.net' &&
+      jwtPayload(r.json?.access_token)?.scope === 'https://vault.azure.net/.default',
+    r.text.slice(0, 120)
+  )
+  r = await call('POST', '/xid/oauth2/v2.0/token', {
+    form: {
+      grant_type: 'client_credentials',
+      client_id: 'svc-mixed',
+      client_secret: 'azure-secret',
+      scope: 'files.read https://vault.azure.net/.default',
+    },
+    overrideEnv: azEnv,
+  })
+  check(
+    'entra CC mixed scopes keep aud=client_id',
+    r.status === 200 && jwtPayload(r.json?.access_token)?.aud === 'svc-mixed',
+    JSON.stringify(jwtPayload(r.json?.access_token))
+  )
+  r = await call('POST', '/xid/oauth2/v2.0/token', {
+    form: {
+      grant_type: 'client_credentials',
+      client_id: 'svc-two',
+      client_secret: 'azure-secret',
+      scope: 'https://vault.azure.net/.default https://appconfig.azure.com/.default',
+    },
+    overrideEnv: azEnv,
+  })
+  check(
+    'entra CC two resource scopes keep aud=client_id',
+    r.status === 200 && jwtPayload(r.json?.access_token)?.aud === 'svc-two',
+    JSON.stringify(jwtPayload(r.json?.access_token))
+  )
+  r = await call('POST', '/xid/oauth2/v2.0/token', {
+    form: {
+      grant_type: 'client_credentials',
+      client_id: 'svc-noscope',
+      client_secret: 'dev-secret-change-me',
+      scope: 'https://vault.azure.net/.default',
+    },
+  })
+  check('entra CC ungranted resource scope 400', r.status === 400 && r.json?.error === 'invalid_scope', r.text.slice(0, 80))
+  r = await call('POST', '/oauth2/token', {
+    form: {
+      grant_type: 'client_credentials',
+      client_id: 'svc-azure',
+      client_secret: 'azure-secret',
+      scope: 'https://vault.azure.net/.default',
+    },
+    overrideEnv: azEnv,
+  })
+  check(
+    'cognito CC URL scope accepted, aud unchanged',
+    r.status === 200 &&
+      jwtPayload(r.json?.access_token)?.aud === 'svc-azure' &&
+      jwtPayload(r.json?.access_token)?.scope === 'https://vault.azure.net/.default',
+    JSON.stringify(jwtPayload(r.json?.access_token))
+  )
 
   // ---- files with machine tokens ----
   r = await call('GET', '/v1/files', { query: '?path=docs/secret.md', headers: { Authorization: `Bearer ${m2m}` } })
@@ -572,6 +680,22 @@ globalThis.fetch = realFetch
   )
   r = await call('DELETE', '/admin/clients/svc-ops', { overrideEnv: adminEnv, headers: adminHeaders })
   check('admin client delete', r.status === 204, r.text.slice(0, 80))
+  r = await call('POST', '/admin/clients', {
+    overrideEnv: adminEnv,
+    headers: adminHeaders,
+    json: { clientId: 'svc-azcfg', scopes: ['https://appconfig.azure.com/.default'] },
+  })
+  check(
+    'admin client create URL scope',
+    r.status === 201 && r.json?.scopes?.[0] === 'https://appconfig.azure.com/.default',
+    r.text.slice(0, 120)
+  )
+  r = await call('GET', '/admin/clients', { overrideEnv: adminEnv, headers: adminHeaders })
+  check(
+    'admin client list preserves URL scope',
+    r.json?.clients?.find((x) => x.clientId === 'svc-azcfg')?.scopes?.[0] === 'https://appconfig.azure.com/.default',
+    r.text.slice(0, 160)
+  )
   fs.rmSync(adminRoot, { recursive: true, force: true })
 }
 

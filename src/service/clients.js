@@ -30,7 +30,7 @@ export function isValidClientId(id) {
 }
 
 export function isValidScope(s) {
-  return /^[A-Za-z0-9._:-]{1,64}$/.test(String(s || ''))
+  return /^[A-Za-z0-9._:\/-]{1,64}$/.test(String(s || ''))
 }
 
 export function parseScopes(raw) {
@@ -150,13 +150,13 @@ function randomJti() {
 }
 
 // Issues the machine access token (RS256). sub = client_id; no user identity.
-export async function issueMachineToken(env, { clientId, scope, iss, tid }) {
+export async function issueMachineToken(env, { clientId, scope, iss, tid, audience }) {
   const now = Math.floor(Date.now() / 1000)
   const jti = randomJti()
   const scp = scope || ''
   const payload = {
     iss,
-    aud: clientId,
+    aud: audience || clientId,
     sub: clientId,
     client_id: clientId,
     token_use: 'access',
